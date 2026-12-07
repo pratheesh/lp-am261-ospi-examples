@@ -1,0 +1,16 @@
+# build products
+generated/
+obj/
+*.out
+*.map
+*.lnkxml
+*.mcelf
+*.mcelf.hs
+*.appimage*
+*.rprc*
+*.tiimage*
+*.bin
+*.ossr
+*.d
+temp_stdout_*.txt
+*.mcelf_xip
