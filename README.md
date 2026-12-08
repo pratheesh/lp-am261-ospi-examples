@@ -1,6 +1,8 @@
 # lp-am261-ospi-examples
 
 Standalone LP-AM261 (TI AM261x R5F) OSPI flash / PSRAM examples for MCU+ SDK 11.00 and tiarmclang 5.1.1: NOR and PSRAM throughput, a PSRAM-backed linker overlay and a position-independent DLL overlay loader.
+**Correction (2026-12-08):** E2's PHY-on findings were measured on SDK 11.00, which does not support PSRAM PHY tuning (MCUSDK-14636). They are not a result for SDK 26.01, which tunes the PSRAM PHY at 125 MHz. A port to SDK 26.01 is in progress; see `ospi_psram_bench/README.md`.
+
 Synthetic workloads only. Every example prints a fixed, parseable result block on the UART console:
 
 ```
