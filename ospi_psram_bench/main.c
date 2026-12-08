@@ -1,31 +1,17 @@
 /*
- * ospi_psram_bench (E2): standalone OSPI PSRAM benchmark for the APS12808L 16 MB octal DDR PSRAM of the LP-AM261 (OSPI1, window 0xA0000000).
+ * ospi_psram_bench (E2): standalone OSPI PSRAM benchmark for the APS12808L 16 MB octal DDR PSRAM of the LP-AM261 (OSPI1, window 0xA0000000) on MCU+ SDK 26.01.00.08 LTS.
  * Synthetic workload only: a fixed pseudo-random pattern (seed EX_PAT_SEED) is written once, every transfer is checked word by word and by CRC32.
  *
- * DEFAULT BUILD (PSRAM_DIAG 0) = shipped_flow(): PHY OFF at divider 2 (83.33 MHz SCK), no pipeline: INDAC sequential + queued and DAC (1 KB single frame, 64 KB in 1 KB frames)
- * at 1 KB and 64 KB, write + readback of the 128 KB window with 3 patterns, optional soak (PSRAM_SOAK_SECONDS=N) and optional KNOWN-BROKEN PHY-on leg (PSRAM_PHY_LEG=1, never fails RESULT).
- * The PHY-on flow below (legs A..C, "PHY" in the descriptions) and bench5..10 are the diagnostics, built only with PSRAM_DIAG=1. PHY off at divider 2 is the
- * shipped configuration (README).
+ * DEFAULT BUILD (PSRAM_DIAG 0) = shipped_flow(): Ram_open() tunes the OSPI1 PHY at 125 MHz (OSPI_getPhyEnableSuccess() == 1 required; silent fallback to non-PHY fails immediately),
+ * then applies the INDAC read rules ("option (e)"): +4 B INDAC over-read, 32 B-aligned PSRAM start, 1 KB chunks, no write under PIPELINE_PHY.
+ *   startup  PMIC TPS65036xx watchdog disabled (Board_driversOpen: PMIC_open + PMIC_configure), PSRAM brought up and PHY-tuned by SDK 26.01 Ram_open() at 125 MHz
+ *   indac    PHY on, PIPELINE_PHY off: INDAC queued (indac_q) and INDAC sequential (indac_seq) at 1 KB and 64 KB with +4 B over-read, plus 3-pattern 128 KB write+readback
+ *   writes   every PSRAM write runs with the PHY and PIPELINE_PHY off at the SysConfig divider (KV write_phy=0, write_sck_hz); the 125 MHz PHY covers reads only
+ *   soak     (PSRAM_SOAK_SECONDS > 0, PMU time) writes 128 KB (PHY off) and reads back via PHY INDAC queued +4 B only (not INDAC sequential, not EDMA DAC), every word checked
+ *   dac      (phy125_pipe) PHY + PIPELINE_PHY chained DAC frames via EDMA at 1 KB and 64 KB. LAST on purpose: an earlier harness measured that an INDAC read straight after a pipelined DAC read
+ *            never delivers FIFO data (3 of 3 runs), so nothing INDAC runs after this leg.
  *
- *   startup  PMIC TPS65036xx watchdog disabled (Board_driversOpen: PMIC_open + PMIC_configure), PSRAM brought up by the SDK RAM driver
- *   leg A    no PHY: INDAC queued 1 KB chunks / INDAC sequential 1 KB chunks / chained DAC frames (EDMA)
- *   leg B    PHY: tune (OSPI_phyTuneDDR), then INDAC queued and sequential with the the INDAC queueing rules:
- *              +4 B INDAC over-read (the last word of a PHY INDAC read is wrong; read 4 B more and drop it),
- *              32 B aligned start, 1 KB chunks, PHY pipeline OFF for INDAC and for writes
- *   soak     (PSRAM_SOAK_SECONDS > 0) repeats the PHY INDAC queued 64 KB transfer for that long, every word checked
- *   leg C    PHY + PIPELINE_PHY chained DAC frames (pipeline on only around the transfer). LAST on purpose: the earlier harness measured that an INDAC read
- *            straight after a pipelined DAC read never delivers FIFO data (3 of 3 runs), so nothing INDAC runs after this leg.
- *
- *   bench5   after the PHY INDAC legs, before leg C: (1) 1 KB INDAC at INDIRECT_READ_XFER_WATERMARK 4/8/16/32 x CPU-drained / EDMA-drained (KVs wm_*),
- *            (2) fine shmoo tx 19..27 x rx 50..58 x rdDelay 1..3 on 1 KB INDAC reads, tuned point restored (KVs shmoo_*); in leg C: (3) CPU-triggered DAC frames
- *            (phy_pipe dac_manual) vs the ITCCHEN chain (phy_pipe / phy_pipe2 dac_chain), per-chunk bad words (KVs *_chunks_bad_rep0 ...). Every wait is cycle-bounded.
- *   bench6    after leg B, before leg C: per-configuration legs b6_<off|phy>_d<div> (1 KB INDAC x EDMA drain, 1 KB INDAC x CPU drain, 64 KB DAC chain, no pipeline):
- *            PHY OFF at divider 4 / 2 / 3 (does the 32 B lag need the PHY or only the clock?), PHY on at divider 4 / 3 (tuned per divider), PHY on at the tuned divider again;
- *            a divider the driver refuses (OSPI_configBaudrate, e.g. 3 = odd) is reported and skipped. Then the PHY is re-tuned at the leg B divider for leg C, and the pipelined
- *            DAC chain is run last at the lower PHY dividers (b6_phy_d<div>_pipe). xfer_indac_cpu returned 256/256 poison in bench5 with and without PHY: harness bug, the CPU stores
- *            sat in the write-back D-cache and were thrown away by CacheP_inv (fixed: write back + invalidate).
- *   bench9/10 BENCH9 1: stall diagnostic. bench10 order: startup, the PHY OFF d2 soak for 300 s (one console line per 64 iterations), then a 120 s no-OSPI control loop with the soak's irq-off cadence and
- *            one console line per iteration (bench9 ran the control loop first and stalled in it at 49 s). An OCRAM status block (gB9) is updated and written back every iteration; the arm script reads it live and after the halt. Durations are PMU time.
+ * The earlier diagnostic legs (bench1-10) are built only with PSRAM_DIAG=1.
  * Output: "RESULT ospi_psram_bench PASS|FAIL" last, "KV key=value" for every number. MB/s values are hundredths (KV x_mbps=166.00).
  * The INDAC launch / queue / EDMA drain sequences are the register sequences of the earlier SDK 26.01 harness (OSPI_lld_readIndirect order).
  */
@@ -47,13 +33,13 @@
 #include "ex_common.h"
 
 #ifndef PSRAM_SOAK_SECONDS
-#define PSRAM_SOAK_SECONDS 0           /* N > 0: N-second write+readback soak at the shipped configuration (PHY off, divider 2); 0 = off. The evidence run used 300. */
+#define PSRAM_SOAK_SECONDS 0           /* N > 0: soak of N seconds of PMU time in the shipped flow: 128 KB written with the PHY off, read back through the PHY by INDAC queued only; 0 = off. */
 #endif
 #ifndef PSRAM_DIAG
 #define PSRAM_DIAG 0                   /* 1 = the diagnostic legs (bench1-10: PHY tuning sweeps, watermark / shmoo, per-divider legs, stall diagnostic). Default 0 = the shipped example. */
 #endif
 #ifndef PSRAM_PHY_LEG
-#define PSRAM_PHY_LEG 0                /* 1 = after the shipped legs, one PHY-ON 1 KB INDAC leg that is KNOWN to return stale data (see README). Never fails RESULT. */
+#define PSRAM_PHY_LEG 0                /* no effect on the shipped flow (the SDK 11.00 build used it for an extra PHY-on leg) */
 #endif
 
 #ifndef BENCH5_EXTRA
@@ -1209,61 +1195,182 @@ static void bench9(void)
 #endif
 
 #if !PSRAM_DIAG
-/* ---------------------------------------------------------------- shipped flow (final): PHY OFF at divider 2 (83.33 MHz SCK), no pipeline.
- * The PHY-on configuration returns stale data on this board (README "PHY defect"); PHY off at divider 2 was clean in every diagnostic leg and in a 300 s soak. */
+/* ---------------------------------------------------------------- shipped flow (SDK 26.01): PHY tuned at 125 MHz, INDAC read rules ("option (e)").
+ * Option (e): +4 B INDAC over-read, 32 B-aligned PSRAM start, 1 KB chunks, no write under PIPELINE_PHY.
+ * All INDAC legs and optional soak run BEFORE phy125_pipe (PIPELINE_PHY DAC): an earlier harness measured that an INDAC read after a pipelined DAC read times out. */
+static uint32_t phy_readback_indac(uint32_t kind, uint32_t seed, uint32_t queued, uint32_t *cycles, char *val, uint32_t vsz)
+{
+    uint32_t bad = 0, cyc = 0;
+    for (uint32_t h = 0; h < 2u; h++) {
+        tm_t m;
+        poison(XFER_MAX);
+        irq_off();
+        if (queued) xfer_indac_q(&m, (uint32_t)(uintptr_t)gDst, PS_OFF + h * XFER_MAX, XFER_MAX, CHUNK, 4u, gCidx[1]);
+        else xfer_indac_seq(&m, (uint32_t)(uintptr_t)gDst, PS_OFF + h * XFER_MAX, XFER_MAX, CHUNK, 4u);
+        irq_on();
+        if (!m.ok) { *cycles = cyc; return 0xFFFFFFFFu; }
+        cyc += m.total;
+        bad += b7_cmp(kind, seed, h * (XFER_MAX / 4u), XFER_MAX / 4u, val, vsz);
+    }
+    *cycles = cyc;
+    return bad;
+}
+
+static uint32_t gIdleWaits, gIdleTimeouts, gIdleRbBad;
+
+/* Call after the last posted write and before the PHY (or PIPELINE_PHY) is switched on, with the PHY off. Reads the last written word back (the load completes
+ * only after the posted writes before it), then polls CONFIG_REG IDLE, bounded by cycles and by poll count. Returns 0 on timeout: gAbort is set and the caller must not enable the PHY. */
+static int ospi_wait_idle(const char *where, uint32_t last_word, uint32_t want)
+{
+    uint32_t got, t0, spin = 0;
+    __asm volatile("dsb" ::: "memory");
+    got = ((volatile uint32_t *)(PS_BASE + PS_OFF))[last_word];
+    __asm volatile("dsb" ::: "memory");
+    gIdleWaits++;
+    if (got != want) { gIdleRbBad++; DebugP_log("CHECK FAIL: last written word reads 0x%08x, want 0x%08x (%s)\r\n", (unsigned)got, (unsigned)want, where); gOk = 0; }
+    t0 = ex_cyc();
+    while ((gR->CONFIG_REG & CSL_OSPI_FLASH_CFG_CONFIG_REG_IDLE_FLD_MASK) == 0u) {
+        if (ex_cyc() - t0 > TMO || ++spin > SPIN_MAX) {
+            gIdleTimeouts++; gAbort = 1; gWhy = "ospi_idle_timeout"; gOk = 0;
+            DebugP_log("CHECK FAIL: OSPI CONFIG_REG IDLE timeout before PHY enable (%s)\r\n", where);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void phy_wr_leg(const char *cfg, uint32_t kind, uint32_t seed)
+{
+    char key[96], val[2][120];
+    uint32_t wc, rc[2] = { 0, 0 }, bad[2], t0;
+    val[0][0] = 0; val[1][0] = 0;
+    if (gAbort) { snprintf(key, sizeof key, "%s_wr_%s_skipped", cfg, kPatName[kind]); ex_kv(key, 1u); check(0, "wr leg skipped after abort"); return; }
+    OSPI_disablePhyPipeline(gH);                         /* never write under PIPELINE_PHY */
+    OSPI_disablePhy(gH);
+    OSPI_enableDacMode(gH);
+    irq_off(); t0 = ex_cyc(); b7_write(kind, seed); wc = ex_cyc() - t0; irq_on();
+    if (!ospi_wait_idle("wr_leg", B7_WIN_WORDS - 1u, b7_pat(kind, seed, B7_WIN_WORDS - 1u))) { snprintf(key, sizeof key, "%s_wr_%s_skipped", cfg, kPatName[kind]); ex_kv(key, 1u); return; }
+    OSPI_enablePhy(gH);
+    OSPI_disablePhyPipeline(gH);
+    bad[0] = phy_readback_indac(kind, seed, 1u, &rc[0], val[0], sizeof val[0]);
+    bad[1] = phy_readback_indac(kind, seed, 0u, &rc[1], val[1], sizeof val[1]);
+    snprintf(key, sizeof key, "%s_wr_%s_write_mbps", cfg, kPatName[kind]);          ex_kv_x100(key, ex_mbps_x100(PS_FILL, wc));
+    snprintf(key, sizeof key, "%s_wr_%s_indac_q_mbps", cfg, kPatName[kind]);        ex_kv_x100(key, ex_mbps_x100(PS_FILL, rc[0]));
+    snprintf(key, sizeof key, "%s_wr_%s_indac_q_bad_words", cfg, kPatName[kind]);   ex_kv(key, bad[0]);
+    snprintf(key, sizeof key, "%s_wr_%s_indac_q_badpos", cfg, kPatName[kind]);      ex_kv_s(key, val[0]);
+    snprintf(key, sizeof key, "%s_wr_%s_indac_seq_mbps", cfg, kPatName[kind]);      ex_kv_x100(key, ex_mbps_x100(PS_FILL, rc[1]));
+    snprintf(key, sizeof key, "%s_wr_%s_indac_seq_bad_words", cfg, kPatName[kind]); ex_kv(key, bad[1]);
+    snprintf(key, sizeof key, "%s_wr_%s_indac_seq_badpos", cfg, kPatName[kind]);    ex_kv_s(key, val[1]);
+    if (bad[0] != 0u || bad[1] != 0u) check(0, "phy125 write/readback mismatch");
+    if (gAbort) { snprintf(key, sizeof key, "%s_wr_%s_abort_why", cfg, kPatName[kind]); ex_kv_s(key, gWhy); }
+}
+
+#if PSRAM_SOAK_SECONDS > 0
+static void phy_soak(const char *cfg)
+{
+    /* Timed by the PMU cycle counter, accumulated once per iteration (as bench9's c64_tick). ClockP loses ticks while the writes run with interrupts off,
+     * so it only supplies the informational soak_clockp_seconds. One iteration is far shorter than the 32-bit counter wrap (8.59 s at 500 MHz). */
+    char key[96], v0[100];
+    uint64_t c64 = 0, c_end = (uint64_t)PSRAM_SOAK_SECONDS * EX_CPU_HZ, t_start = ClockP_getTimeUsec();
+    uint32_t c_last = ex_cyc(), it = 0, tot_bad = 0, bad_iters = 0, fails = 0, posprint = 0;
+    while (c64 < c_end && !gAbort) {
+        uint32_t kind = it & 3u, seed = 0xB7000000u + it, rcq = 0, bd, ic0 = ex_cyc(), n;
+        v0[0] = 0;
+        OSPI_disablePhyPipeline(gH);                     /* never write under PIPELINE_PHY */
+        OSPI_disablePhy(gH);
+        OSPI_enableDacMode(gH);
+        irq_off(); b7_write(kind, seed); irq_on();
+        if (!ospi_wait_idle("soak", B7_WIN_WORDS - 1u, b7_pat(kind, seed, B7_WIN_WORDS - 1u))) { fails++; break; }
+        OSPI_enablePhy(gH);
+        OSPI_disablePhyPipeline(gH);
+        bd = phy_readback_indac(kind, seed, 1u, &rcq, v0, sizeof v0);
+        if (bd == 0xFFFFFFFFu) { fails++; DebugP_log("KV soak_it_%u=pat:%s,xfer_failed,why:%s\r\n", (unsigned)it, kPatName[kind], gWhy); break; }
+        tot_bad += bd;
+        if (bd) bad_iters++;
+        if ((it & 63u) == 0u || bd)
+            DebugP_log("KV soak_it_%u=pat:%s,t_s:%u,indac_q_bad:%u,us:%u\r\n", (unsigned)it, kPatName[kind],
+                       (unsigned)(c64 / EX_CPU_HZ), (unsigned)bd, (unsigned)((ex_cyc() - ic0) / (EX_CPU_HZ / 1000000u)));
+        if (bd && posprint < 20u) { posprint++; DebugP_log("KV soak_it_%u_badpos=indac_q[%s]\r\n", (unsigned)it, v0); }
+        it++;
+        n = ex_cyc(); c64 += (uint32_t)(n - c_last); c_last = n;
+    }
+    c64 += (uint32_t)(ex_cyc() - c_last);
+    snprintf(key, sizeof key, "%s_soak_seconds", cfg);          ex_kv(key, (uint32_t)(c64 / EX_CPU_HZ));
+    snprintf(key, sizeof key, "%s_soak_clockp_seconds", cfg);   ex_kv(key, (uint32_t)((ClockP_getTimeUsec() - t_start) / 1000000ull));
+    snprintf(key, sizeof key, "%s_soak_target_seconds", cfg);   ex_kv(key, PSRAM_SOAK_SECONDS);
+    snprintf(key, sizeof key, "%s_soak_iterations", cfg);       ex_kv(key, it);
+    snprintf(key, sizeof key, "%s_soak_bad_words", cfg);        ex_kv(key, tot_bad);
+    snprintf(key, sizeof key, "%s_soak_bad_iterations", cfg);   ex_kv(key, bad_iters);
+    snprintf(key, sizeof key, "%s_soak_failed_transfers", cfg); ex_kv(key, fails);
+    check(tot_bad == 0u && fails == 0u && it > 0u, "phy125 soak");
+}
+#endif
+
 static void shipped_flow(void)
 {
-    const uint32_t vi = 1u;                      /* kVar[1] = MR0 0x29, read dummy 9: the configuration of the clean diagnostic runs */
-    const char *cfg = "psram_d2";
+    const char *cfg = "phy125";
     char key[80];
-    uint32_t words, t0 = ex_cyc();
+    uint32_t t0 = ex_cyc(), av;
+    int32_t pst;
 
-    gWinDefault = phycfg()->tuningWindowParams; gLockDefault = phycfg()->dllLockMode;
-    gCapFound = CSL_REG32_FEXT(&gR->RD_DATA_CAPTURE_REG, OSPI_FLASH_CFG_RD_DATA_CAPTURE_REG_DELAY_FLD);
-    gDummyFound = CSL_REG32_FEXT(&gR->DEV_INSTR_RD_CONFIG_REG, OSPI_FLASH_CFG_DEV_INSTR_RD_CONFIG_REG_DUMMY_RD_CLK_CYCLES_FLD);
-    gMr0Found = mr_read(0u);
-    ex_kv("found_rd_capture_delay", gCapFound);
-    ex_kv("found_rd_dummy_cycles", gDummyFound);
-    ex_kv_hex("mr0_found", gMr0Found);
-    ex_kv("shipped_phy", 0u);
-    ex_kv("shipped_div", 2u);
+    ex_kv("shipped_phy", 1u);
+    ex_kv("shipped_opt_e_extra", 4u);
+    ex_kv("shipped_opt_e_chunk", CHUNK);
+    ex_kv("shipped_opt_e_align_ok", (PS_OFF & 31u) == 0u);
 
     gAbort = 0; gWhy = "none";
-    words = b7_off_setup(cfg, 2u, vi);           /* PHY off, MR0 / dummy of the variant, divider 2, capture delay searched on the attack vector */
-    check(words == AV_WORDS, "PHY off d2 attack vector");
-    if (words == AV_WORDS) {
+    OSPI_disablePhyPipeline(gH);
+    if (!ospi_wait_idle("fill", PS_FILL / 4u - 1u, ex_pat(EX_PAT_SEED, PS_OFF / 4u + PS_FILL / 4u - 1u))) return;
+    pst = OSPI_enablePhy(gH);
+    ex_kv("phy125_enable_status", (uint32_t)pst);
+    check(pst == SystemP_SUCCESS, "OSPI_enablePhy");
+    kv_regs(cfg);
+    av = av_match(NULL, NULL);
+    ex_kv("phy125_av_words", av);
+    check(av == AV_WORDS, "PHY 125 MHz attack vector");
+
+    /* A short attack vector is a recorded FAIL (check above), but the INDAC legs and the soak still run; only the PIPELINE_PHY leg stays gated on it */
+    if (pst == SystemP_SUCCESS) {
         for (uint32_t s = 0; s < 2u && !gAbort; s++) {
             uint32_t n = s ? XFER_MAX : CHUNK;
-            run_leg(cfg, K_INDAC_SEQ, n, 0u);    /* INDAC, EDMA drain, 1 KB reads */
-            run_leg(cfg, K_INDAC_Q, n, 0u);      /* INDAC queued */
-            run_leg(cfg, K_DAC_CHAIN, n, 0u);    /* DAC window via EDMA: 1 KB = one frame; 64 KB = 1 KB frames, no pipeline */
+            run_leg(cfg, K_INDAC_Q, n, 4u);              /* INDAC queued, 1 KB chunks, +4 B over-read */
+            run_leg(cfg, K_INDAC_SEQ, n, 4u);            /* INDAC sequential, 1 KB chunks, +4 B over-read */
         }
-        for (uint32_t k = 0; k < 3u && !gAbort; k++) b7_wr_leg(cfg, k, 0xB7B7B7B7u);   /* write + readback of the 128 KB window, 3 patterns, DAC and INDAC readback */
+        for (uint32_t k = 0; k < 3u && !gAbort; k++) phy_wr_leg(cfg, k, 0xB7B7B7B7u);
     }
     snprintf(key, sizeof key, "%s_legs_cycles", cfg); ex_kv(key, ex_cyc() - t0);
+
 #if PSRAM_SOAK_SECONDS > 0
-    gAbort = 0; gWhy = "none";
-    ex_kv("soak_target_seconds", PSRAM_SOAK_SECONDS);
-    if (b7_off_setup(cfg, 2u, vi) == AV_WORDS) b7_soak(cfg);
-    else check(0, "soak setup");
-#endif
-#if PSRAM_PHY_LEG
-    /* KNOWN-BROKEN leg, reported only: PHY on at divider 2, 1 KB INDAC (+4 B over-read). Expect bad words (data 32 B earlier). It must not fail RESULT. */
-    {
-        int ok_saved = gOk;
-        volatile uint32_t *w = (volatile uint32_t *)(PS_BASE + PS_OFF);
-        for (uint32_t i = 0; i < B7_WIN_WORDS; i++) w[i] = ex_pat(EX_PAT_SEED, PS_OFF / 4u + i);   /* the legs / soak above left other patterns in the window */
-        __asm volatile("dsb" ::: "memory");
-        gAbort = 0; gWhy = "none";
-        if (phy_bringup(vi, 2u, "phy_on_d2") == SystemP_SUCCESS) {
-            kv_clocks("phy_on_d2", 2u);
-            run_leg("phy_on_d2", K_INDAC_SEQ, CHUNK, 4u);
-            OSPI_disablePhy(gH);
-        } else ex_kv("phy_on_d2_skipped", 1u);
-        gOk = ok_saved; gAbort = 0; gWhy = "none";
-        ex_kv("phy_on_d2_known_broken", 1u);
+    if (pst == SystemP_SUCCESS && !gAbort) {
+        ex_kv("soak_target_seconds", PSRAM_SOAK_SECONDS);
+        ex_kv_s("soak_covers", "indac_q_only");
+        phy_soak(cfg);
+    } else if (!gOk || gAbort) {
+        ex_kv("phy125_soak_skipped", 1u);
+        check(0, "soak skipped after earlier failure");
     }
 #endif
+
+    /* Leg C LAST: PHY + PIPELINE_PHY chained DAC frames via EDMA. Restore EX_PAT_SEED fill first with PIPELINE_PHY off. */
+    if (pst == SystemP_SUCCESS && av == AV_WORDS && !gAbort) {
+        volatile uint32_t *w = (volatile uint32_t *)(PS_BASE + PS_OFF);
+        OSPI_disablePhyPipeline(gH);
+        OSPI_disablePhy(gH);
+        OSPI_enableDacMode(gH);
+        for (uint32_t i = 0; i < B7_WIN_WORDS; i++) w[i] = ex_pat(EX_PAT_SEED, PS_OFF / 4u + i);
+        if (ospi_wait_idle("pipe_refill", B7_WIN_WORDS - 1u, ex_pat(EX_PAT_SEED, PS_OFF / 4u + B7_WIN_WORDS - 1u))) {
+            OSPI_enablePhy(gH);
+            OSPI_enablePhyPipeline(gH);
+            OSPI_enableDacMode(gH);
+            kv_regs("phy125_pipe");
+            for (uint32_t s = 0; s < 2u && !gAbort; s++) {
+                uint32_t n = s ? XFER_MAX : CHUNK;
+                run_leg("phy125_pipe", K_DAC_CHAIN, n, 0u);  /* DAC window via EDMA: 1 KB = one frame; 64 KB = 1 KB frames (PIPELINE_PHY on) */
+            }
+            OSPI_disablePhyPipeline(gH);
+            OSPI_disablePhy(gH);
+        }
+    }
 }
 #endif
 
@@ -1271,28 +1378,49 @@ static void shipped_flow(void)
 void ospi_psram_bench_main(void)
 {
     int32_t st;
-    uint32_t bad_fill, baud0;
+    uint32_t bad_fill, baud0, phySuccess;
 #if PSRAM_DIAG
     uint32_t sizes[2] = { 1024u, XFER_MAX };
     uint32_t phyDiv = 0, bestV6 = 0xFFFFFFFFu, phyUp = 0;
 #endif
 
     Drivers_open();
-    st = Board_driversOpen();             /* PMIC open + configure (watchdog off), PSRAM Ram_open (8D-8D-8D, mode registers, capture-delay search) */
+    st = Board_driversOpen();             /* PMIC open + configure (watchdog off), PSRAM Ram_open (8D-8D-8D, mode registers, PHY tune at 125 MHz) */
     ex_pmu_init();
+    gH = (st == SystemP_SUCCESS && gRamHandle[CONFIG_RAM0] != NULL) ? OSPI_getHandle(CONFIG_OSPI0) : NULL;
+    phySuccess = (gH != NULL) ? OSPI_getPhyEnableSuccess(gH) : 0u;
     ex_kv("board_open_status", (uint32_t)st);
     ex_kv("pmic_open", gPmicHandle[CONFIG_PMIC0] != NULL);
+    ex_kv("phy_enable_success", phySuccess);
     check(gPmicHandle[CONFIG_PMIC0] != NULL, "PMIC open (watchdog disable)");
-    check(st == SystemP_SUCCESS && gRamHandle[CONFIG_RAM0] != NULL, "Board_driversOpen / Ram_open");
-    if (st != SystemP_SUCCESS || gRamHandle[CONFIG_RAM0] == NULL) { ex_result("ospi_psram_bench", 0); return; }
+    check(st == SystemP_SUCCESS && gRamHandle[CONFIG_RAM0] != NULL && gH != NULL, "Board_driversOpen / Ram_open");
+    check(phySuccess == 1u, "Ram_open PHY tuning succeeded (no fallback to non-PHY)");
+    if (st != SystemP_SUCCESS || gRamHandle[CONFIG_RAM0] == NULL || gH == NULL || phySuccess != 1u) {
+        ex_kv_s("abort_why", !phySuccess ? "phy_tune_failed_or_fallback" : "board_open_failed");
+        ex_result("ospi_psram_bench", 0);
+        return;
+    }
 
-    gH = OSPI_getHandle(CONFIG_OSPI0);
     gR = (volatile CSL_ospi_flash_cfgRegs *)((OSPI_Attrs *)gOspiConfig[CONFIG_OSPI0].attrs)->baseAddr;
     OSPI_readBaudRateDivFromReg(gH, &baud0);
-    kv_clocks("nophy", baud0);
+    kv_clocks("ospi1", baud0);
+    check(OSPI_getInputClk(gH) == 125000000u, "OSPI1 input clock 125 MHz");
+    check((PS_OFF & 31u) == 0u, "option (e): PSRAM start 32 B aligned");
+    check(CHUNK == 1024u, "option (e): 1 KB chunk size");
+    OSPI_disablePhyPipeline(gH);          /* never write under PIPELINE_PHY */
+    OSPI_disablePhy(gH);
     OSPI_enableDacMode(gH);
+#if !PSRAM_DIAG
+    {   /* every PSRAM write of the shipped flow runs with the PHY off, at the SysConfig divider. ospi1_sck_hz above is this divided clock, NOT the 125 MHz of the PHY reads */
+        uint32_t wdiv = 0;
+        OSPI_readBaudRateDivFromReg(gH, &wdiv);
+        ex_kv("write_phy", 0u);
+        ex_kv("write_baud_div", wdiv);
+        ex_kv("write_sck_hz", wdiv ? OSPI_getInputClk(gH) / wdiv : 0u);
+    }
+#endif
 
-    /* pattern fill through the DAC window with the PHY off, then a CPU read-back check */
+    /* pattern fill through the DAC window with the PHY and PIPELINE_PHY off, then a CPU read-back check */
     for (uint32_t i = 0; i < PS_FILL / 4u; i++) ((volatile uint32_t *)(PS_BASE + PS_OFF))[i] = ex_pat(EX_PAT_SEED, PS_OFF / 4u + i);
     __asm volatile("dsb" ::: "memory");
     bad_fill = ex_pat_bad((volatile uint32_t *)(PS_BASE + PS_OFF), EX_PAT_SEED, PS_OFF / 4u, PS_FILL / 4u);
@@ -1310,6 +1438,9 @@ void ospi_psram_bench_main(void)
 
 #if !PSRAM_DIAG
     shipped_flow();
+    ex_kv("ospi_idle_waits", gIdleWaits);
+    ex_kv("ospi_idle_timeouts", gIdleTimeouts);
+    ex_kv("ospi_idle_readback_bad", gIdleRbBad);
     ex_kv("edma_abort", gAbort);
     ex_kv_s("abort_why", gWhy);
     ex_result("ospi_psram_bench", gOk && !gAbort);

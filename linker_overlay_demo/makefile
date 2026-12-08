@@ -9,7 +9,7 @@ EX_SRCS := main.c ov_gen.c
 # number of overlay swaps (table / code alternate in the shared region)
 OV_SWAPS ?= 8
 EX_DEFINES := -DOV_SWAPS=$(OV_SWAPS)
-# PSRAM_DIV=N: re-program the OSPI baud divider after the SDK opened the PSRAM (default 0 = keep the divider the driver opened with, 4)
+# PSRAM_DIV=N: re-program the OSPI baud divider after the SDK opened the PSRAM (default 0 = keep the divider the driver opened with, 8)
 PSRAM_DIV ?= 0
 EX_DEFINES += -DPSRAM_DIV=$(PSRAM_DIV)
 EX_EXTRA_LIBS = -lpmic_derby.am261x.r5f.ti-arm-clang.nortos.${ConfigName}.lib

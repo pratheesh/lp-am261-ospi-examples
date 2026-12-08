@@ -1,5 +1,7 @@
 # Bench results: E2 `ospi_psram_bench` default image (run `b3-20261202-1436`) and E3 (run `b2-20261202-1345`)
 
+**These are runs of the earlier SDK 11.00 build (cleaned-up source at commit `1d0dab9`), not of the current SDK 26.01 source.**
+
 Generated from the run logs. E2 from run `b3-20261202-1436` (board am261 image md5 02103a1b897ad3cefeb520ff29703159, pin bc99944, started 2026-12-02T09:06:40.340Z, finished 2026-12-02T09:17:21.711Z). E3 `linker_overlay_demo` from run `b2-20261202-1345` (not rerun in b3). One board, one run each, JTAG/RAM load.
 
 **Verdict: PASS** (all E2 and E3 acceptance criteria below).

@@ -1,5 +1,7 @@
 # E3 + E4 bench results (LP-AM261, run `e34-20261202-1158`)
 
+**These are runs of the earlier SDK 11.00 build (cleaned-up source at commit `1d0dab9`), not of the current SDK 26.01 source.**
+
 Generated from `done.json`, `e3/console.log`, `e4/console.log` of the run directory. Images built from commit `81b9d9d`; started 2026-12-02T06:29:19.918Z, finished 2026-12-02T06:30:16.185Z. One run, one board.
 
 ## Step 0: validity

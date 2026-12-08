@@ -1,14 +1,15 @@
 # linker_overlay_demo (E3)
 
-TI linker **LOAD/RUN overlay** on the LP-AM261 R5F, SDK 11.00 + tiarmclang 5.1.1. A 95,680 B const table and ~7.9 KB of cold code are LOADed in the PSRAM image and RUN in **one shared OCRAM region**
+TI linker **LOAD/RUN overlay** on the LP-AM261 R5F, SDK 26.01.00.08 + tiarmclang 4.0.4. A 95,680 B const table and 8,032 B of cold code are LOADed in the PSRAM image and RUN in **one shared OCRAM region**
 (linker `UNION`), brought in with the linker-generated copy tables (`table()` operator) and TI `copy_in()` (`<cpy_tbl.h>`). **Synthetic payload only** (`gen_ov.py`: fixed-seed table, 190 integer-hash functions).
 The design and every reference number come from an earlier H.264 overlay prototype harness (arm `cold_ov`, results not published); this example does not contain any H.264 code.
 
-Status: **builds from a clean clone; host check of the payload passes.** This firmware (one `OVCHAIN` line per swap) **passed on silicon** on 2026-12-02 (run `b2-20261202-1345`, one board, one run). An earlier run used the previous firmware (one `OVCHAIN` line, swap 0 only, and the key `T_copy_cyc_per_byte_x100`).
+Status: **builds from a clean clone; host check of the payload passes.** This source **passed on silicon on SDK 26.01** once (2026-12-08, one LP-AM261, image loaded over JTAG, the two LOAD-only segments written and read back by the session, power cycle and TCA6408 IO expander restore first).
 
-**Silicon result:** the current firmware ran `RESULT linker_overlay_demo PASS` in run `b2-20261202-1345` (8 `OVCHAIN` lines with acc == want, both segment writes match, 33.78 cycles/byte); see `docs/results-e2-e3.md`. Before that, the previous firmware ran `RESULT linker_overlay_demo PASS` on LP-AM261, bench run `e34-20261202-1158` (one run, one board, image loaded over JTAG as `.release.out` with the two LOAD-only segments written and read back by the session; PSRAM divider 4 = 41.67 MHz). Details and every row: `docs/results-e3-e4.md`.
-**Expected output:** `RESULT linker_overlay_demo PASS`, `poison_eq_after_copy=0`, `fail_why=none`, `n_funcs=190`, `swaps=8`, `OVCHAIN swap 0..7: acc=e806297e want=e806297e`, `T_stage_crc=0x10433f35`, `OVQ1 T ... copy_cycles` about 3.23 M and `OVQ1 I` about 0.27 M at divider 4 (33.77 cycles/byte, 14.8 MB/s).
-**Limits:** one board only; one run; no repeat or variance; SBL / `.mcelf` boot path not verified; only divider 4 measured (`PSRAM_DIV=2` untested); the table copy (3.23 M cycles) is at 41.67 MHz and is not the 100 MHz reference (2.54 M).
+**It passed with E2's PSRAM settings** (dummy cycles 9 / 4 / 9, 125 MHz OSPI1 clock, PHY tuning at open, divider 8), now in `example.syscfg`. With the settings carried over from the SDK 11.00 build it stopped at PSRAM open twice, in a first run (after E2, no power cycle) and again after a power cycle. The same retest session passed with E2's settings. That points to the settings, from **very few runs**: an intermittent open is not excluded, and which setting matters is not known.
+**Observed (SDK 26.01, one run):** `RESULT linker_overlay_demo PASS`, `psram_baud_div=8`, `poison_eq_after_copy=0`, `fail_why=none`, `n_funcs=190`, `swaps=8`, `OVCHAIN swap 0..7: acc=e806297e want=e806297e`, `T_stage_crc=0x10433f35`, table copy 3,652,333 cycles (mean of 8) and code copy 306,639 cycles: 38.17 cycles/byte, 13.09 MB/s, PHY off at 15.625 MHz SCK.
+**Earlier SDK 11.00 build (divider 4, 41.67 MHz):** PASS in runs `e34-20261202-1158` (previous firmware) and `b2-20261202-1345` (33.78 cycles/byte); see `docs/results-e3-e4.md` and `docs/results-e2-e3.md`. Those cycle counts are not the expectation for the current settings.
+**Limits:** one board only; one run on SDK 26.01; no variance; SBL / `.mcelf` boot path not verified; `PSRAM_DIV` other than the default not run.
 
 ## What it does (`main.c`)
 1. `Board_driversOpen()` (PMIC watchdog off, SDK RAM driver brings the PSRAM up), PMU cycle counter.
@@ -36,9 +37,9 @@ Host check of the payload (no board): `python gen_ov.py generated 190`, then com
 | member | input section | LOAD (stage) | RUN | size |
 |---|---|---|---|---|
 | `.ov_T` table | `.ov_cold_const` | `0x700C0000` | `0x700E0000` | 95,680 B (`0x175C0`) |
-| `.ov_I` cold code | `.ov_cold_text` | `0x700D75C0` | `0x700E0000` | 7,904 B (`0x1EE0`) |
+| `.ov_I` cold code | `.ov_cold_text` | `0x700D75C0` | `0x700E0000` | 8,032 B (`0x1F60`) |
 
-Copy tables `ov_T_tab` / `ov_I_tab` are linker-generated (`rec_size 12, num_recs 1`).
+Copy tables `ov_T_tab` / `ov_I_tab` are linker-generated (`num_recs 1`).
 
 ## The loader caveat (earlier finding, still applies)
 CCS `loadProgram` did **not** write the executable LOAD-only segment whose RUN address equals another union member's (the data member loaded, the code member's stage stayed zero or stale). `main.c` refuses
@@ -50,20 +51,19 @@ their load addresses and CRC32 (the table's must print `0x10433f35`), and the se
 The OCRAM run region is covered by SysConfig MPU region 3 (Normal, cacheable, executable).
 
 ## Acceptance table (reference = the earlier H.264 overlay prototype, arm `cold_ov`, OSPI no PHY, 100 MHz SCLK, 500 MHz core)
-Reference numbers of the original harness, **not** reproduced by this example (the 2026-12-02 run measured 33.77 cyc/B at divider 4; see `docs/results-e3-e4.md`).
+Reference numbers of the original harness, **not** reproduced by this example (SDK 26.01 at 15.625 MHz: 38.17 cyc/B; SDK 11.00 at 41.67 MHz: 33.77 cyc/B).
 
 | quantity | reference | this example expects |
 |---|---|---|
 | table member size | 95,680 B | exactly 95,680 B (`KV T_bytes`) |
-| code member size | 7,840 B (12 functions of the decoder) | 7,904 B (`KV I_bytes`, from the map; synthetic) |
-| `copy_in()` table PSRAM -> OCRAM | 2,543,602 cycles = 26.58 cyc/B, 18.8 MB/s | same SCK only (`PSRAM_DIV=2`, see below): within 5 % of 26.58 cyc/B; at the default divider (4) expect more cycles, bound 26.6 .. 64 cyc/B (D: SCK ratio 100 / 41.67 = 2.4 as the upper bound) |
-| `copy_in()` code | 208,354 cycles for 7,840 B = 26.58 cyc/B | same cyc/B as the table (same path); about 210,100 cycles at the reference SCK |
+| code member size | 7,840 B (12 functions of the decoder) | 8,032 B on SDK 26.01 (`KV I_bytes`; synthetic) |
+| `copy_in()` table PSRAM -> OCRAM | 2,543,602 cycles = 26.58 cyc/B, 18.8 MB/s | no pass criterion: no divider of the 125 MHz clock gives the reference's 100 MHz. Observed at the default divider (8): 38.17 cyc/B |
+| `copy_in()` code | 208,354 cycles for 7,840 B = 26.58 cyc/B | same cyc/B as the table (same path): observed 38.17 |
 | CRC poisoned vs after copy | differ / equal | `KV poison_eq_after_copy=0` |
-| OCRAM freed | 7,840 B (member I; the table is the larger member) | `static_resident - run_region` = 7,904 B |
+| OCRAM freed | 7,840 B (member I; the table is the larger member) | `static_resident - run_region` = 8,032 B |
 | bit-exact | CRC ok / chain ok | `RESULT linker_overlay_demo PASS` |
 
-SDK 11.00 clocks OSPI1 at 166.67 MHz; the SysConfig divider is 4 (41.67 MHz SCLK). The reference ran 100 MHz (earlier safe baseline). The PHY is not used here. `PSRAM_DIV=2` re-programs the divider
-with `OSPI_configBaudrate` after the driver opened the part (83.33 MHz); the capture delay is NOT re-searched there (UNVERIFIED on silicon; E2's PHY-off d2 soak was clean with its own capture-delay search).
+The current `example.syscfg` clocks OSPI1 at 125 MHz with SysConfig divider 8 (15.625 MHz SCLK). `Ram_open()` tunes the PHY, and this example's own window accesses stay PHY off. The reference ran 100 MHz (earlier safe baseline). `PSRAM_DIV=N` re-programs the divider with `OSPI_configBaudrate` after the driver opened the part (`PSRAM_DIV=2` = 62.5 MHz); the capture delay is NOT re-searched there (not run on silicon).
 
 ## Limits
 No timing of code executed from the PSRAM window (the earlier prototype's arms `cold_psram` / `cold_code` did that; here code only runs from OCRAM); no EDMA copy path (CPU `copy_in()` only); the code member is synthetic, so the

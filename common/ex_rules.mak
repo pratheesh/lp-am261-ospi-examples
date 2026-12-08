@@ -1,16 +1,16 @@
-# Shared build rules of the am261-ospi-examples (SDK-style, derived from the MCU+ SDK 11.00 AM261x example makefile).
+# Shared build rules of the am261-ospi-examples (SDK-style, derived from the MCU+ SDK 26.01 AM261x example makefile).
 # An example makefile sets EX_NAME, EX_SRCS (its C files), optionally EX_SYSCFG_NAME / EX_EXTRA_* / EX_SRC_DIRS (more directories holding EX_SRCS) / EX_INCS (more -I flags) / EX_DEFINES, then includes this file.
 #
 # The ONLY inputs of a build (override on the command line or in the environment):
-#   MCU_PLUS_SDK_PATH        default C:/ti/mcu_plus_sdk_am261x_11_00_00_29
-#   CGT_TI_ARM_CLANG_PATH    default C:/ti/ti-cgt-armllvm_5.1.1.LTS
-#   SYSCFG_PATH              default C:/ti/sysconfig_1.28.0  (SysConfig CLI, used by the SDK's syscfg step)
+#   MCU_PLUS_SDK_PATH        default C:/ti/mcu_plus_sdk_am261x_26_01_00_08
+#   CGT_TI_ARM_CLANG_PATH    default C:/ti/ti-cgt-armllvm_4.0.4.LTS
+#   SYSCFG_PATH              default C:/ti/sysconfig_1.27.0  (SysConfig CLI, used by the SDK's syscfg step)
 # plus a GNU make 4.x on PATH and python 3 (the SDK's own mcelf image generator is a python script).
 
 EX_COMMON_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-_EX_SDK := $(or $(MCU_PLUS_SDK_PATH),C:/ti/mcu_plus_sdk_am261x_11_00_00_29)
-_EX_CGT := $(or $(CGT_TI_ARM_CLANG_PATH),C:/ti/ti-cgt-armllvm_5.1.1.LTS)
-_EX_SYSCFG := $(or $(SYSCFG_PATH),C:/ti/sysconfig_1.28.0)
+_EX_SDK := $(or $(MCU_PLUS_SDK_PATH),C:/ti/mcu_plus_sdk_am261x_26_01_00_08)
+_EX_CGT := $(or $(CGT_TI_ARM_CLANG_PATH),C:/ti/ti-cgt-armllvm_4.0.4.LTS)
+_EX_SYSCFG := $(or $(SYSCFG_PATH),C:/ti/sysconfig_1.27.0)
 export MCU_PLUS_SDK_PATH := $(_EX_SDK)
 SYSCFG_PATH := $(_EX_SYSCFG)
 
@@ -152,7 +152,7 @@ $(OUTNAME): syscfg $(OBJS) $(LNK_FILES) $(LIBS_NAME)
 	@echo  Linking: am261x:r5fss0-0:nortos:ti-arm-clang $@ Done !!!
 	@echo  .
 
-# multicore ELF boot image of the SDK 11.00 (what the SBL / the bench loader consume)
+# multicore ELF boot image of the SDK (what the SBL / the bench loader consume)
 MCELF_IMAGE_GEN = $(MCU_PLUS_SDK_PATH)/tools/boot/multicore-elf/genimage.py
 $(BOOTIMAGE_NAME_MCELF): $(OUTNAME)
 	@echo  Boot MulticoreELF image: $(BOOTIMAGE_NAME_MCELF) ...
