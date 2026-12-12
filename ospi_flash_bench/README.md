@@ -3,7 +3,7 @@
 Standalone OSPI NOR benchmark for the two octal NOR flashes of the E1-revision **LP-AM261**: ISSI IS25WX064 on OSPI0 = dev 0, Macronix MX25UW6445G on OSPI1 = dev 1 (expected JEDEC IDs: see `identify()` in `main.c`).
 1S-1S-1S `0x03` reads, PHY off. SDK 11.00 + tiarmclang 5.1.1 + SysConfig 1.28.0, set in its `makefile` (not ported to SDK 26.01: `main.c` does not compile there). No libavc / H.264 code; synthetic checks only.
 
-Status: **builds from a clean clone. It has never run on silicon.** It needs the E1-revision LP-AM261 board with its two on-board NOR flashes; the only board used so far (the PSRAM board) does not carry them. Expected output: the `RESULT`/`KV` block in "Expected output" below. Limits: no measured number exists; every reference value in the acceptance table is unreproduced, and the flash write/XIP leg is off by default.
+Status: **builds from a clean clone. It has never run on silicon.** It needs the E1-revision LP-AM261 board with its two on-board NOR flashes. Correction (2026-12-13): an earlier version of this README said the E2-revision board (the PSRAM board, used for the other examples) carries no NOR flash. It has one, on OSPI0 (JEDEC ID C2 81 37, Macronix), and a PSRAM on OSPI1. **Do not run this example on the E2-revision board:** it sends NOR commands to OSPI1, and by the board schematic its OSPI0 reset pin (GPIO66) is the PSRAM reset there (the flash reset is GPIO61). Expected output: the `RESULT`/`KV` block in "Expected output" below. Limits: no measured number exists; every reference value in the acceptance table is unreproduced, and the flash write/XIP leg is off by default.
 
 ## What it measures
 | leg | what |
